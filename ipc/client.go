@@ -11,8 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/skip2/go-qrcode"
-
 	"xtui/config"
 	"xtui/core"
 )
@@ -353,9 +351,5 @@ func (c *Client) GenerateVlessLink(u *config.User) string {
 }
 
 func (c *Client) GenerateQRCodeAscii(link string) (string, error) {
-	qr, err := qrcode.New(link, qrcode.Medium)
-	if err != nil {
-		return "", err
-	}
-	return qr.ToSmallString(false), nil
+	return core.RenderQRCodeAscii(link)
 }

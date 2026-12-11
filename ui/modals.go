@@ -350,6 +350,277 @@ func ShowVlessConfigModal(pages *tview.Pages, backend core.Backend, onDone func(
 	pages.AddPage("modal", centerModal(form, 68, 19), true, true)
 }
 
+type qrModal struct {
+	*tview.Box
+	frame       *tview.Box
+	qrView      *tview.TextView
+	infoView    *tview.TextView
+	stackedView *tview.TextView
+
+	baseTitle    string
+	qrAscii      string
+	infoText     string
+	link         string
+	qrCols       int
+	qrLines      int
+	sideBySide   bool
+	qrOverflows  bool
+	lastStackedW int
+	onClose      func()
+}
+
+func newQRModal(title, qrAscii, infoText, link string, onClose func()) *qrModal {
+	trimmedQR := strings.TrimRight(qrAscii, "\n")
+	qrLines := 0
+	qrCols := 0
+	if trimmedQR != "" {
+		lines := strings.Split(trimmedQR, "\n")
+		qrLines = len(lines)
+		for _, line := range lines {
+			if w := len([]rune(line)); w > qrCols {
+				qrCols = w
+			}
+		}
+	}
+
+	frame := tview.NewBox().
+		SetBorder(true).
+		SetTitle(title).
+		SetTitleAlign(tview.AlignCenter).
+		SetBorderColor(tcell.ColorDarkCyan)
+
+	qrView := tview.NewTextView().
+		SetDynamicColors(true).
+		SetScrollable(true).
+		SetWrap(false)
+	qrView.SetText(fmt.Sprintf("[white:black]%s[-:-]", trimmedQR))
+
+	infoView := tview.NewTextView().
+		SetDynamicColors(true).
+		SetScrollable(true).
+		SetWrap(true)
+	infoView.SetText(fmt.Sprintf("%s\n\n[green]标准分享导入链接:[-]\n[white]%s[-]\n\n[gray]按 [Esc] / [Enter] / [q] 返回[-]", infoText, link))
+
+	stackedView := tview.NewTextView().
+		SetDynamicColors(true).
+		SetScrollable(true).
+		SetWrap(false)
+
+	return &qrModal{
+		Box:         tview.NewBox(),
+		frame:       frame,
+		qrView:      qrView,
+		infoView:    infoView,
+		stackedView: stackedView,
+		baseTitle:   title,
+		qrAscii:     trimmedQR,
+		infoText:    infoText,
+		link:        link,
+		qrCols:      qrCols,
+		qrLines:     qrLines,
+		onClose:     onClose,
+	}
+}
+
+func wrapASCII(s string, width int) string {
+	if width <= 0 || len(s) <= width {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i += width {
+		end := i + width
+		if end > len(s) {
+			end = len(s)
+		}
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(s[i:end])
+	}
+	return b.String()
+}
+
+func (m *qrModal) updateStackedText(innerW int) {
+	if innerW == m.lastStackedW {
+		return
+	}
+	m.lastStackedW = innerW
+
+	lines := strings.Split(m.qrAscii, "\n")
+	pad := ""
+	if m.qrCols > 0 && innerW > m.qrCols {
+		pad = strings.Repeat(" ", (innerW-m.qrCols)/2)
+	}
+	for i, line := range lines {
+		lines[i] = pad + "[white:black]" + line + "[-:-]"
+	}
+	qrBlock := strings.Join(lines, "\n")
+
+	linkWidth := innerW - 2
+	if linkWidth < 32 {
+		linkWidth = 32
+	}
+	wrappedLink := wrapASCII(m.link, linkWidth)
+
+	text := fmt.Sprintf("%s\n\n%s\n\n[green]标准分享导入链接:[-]\n[white]%s[-]\n\n[gray]按 [Esc] / [Enter] / [q] 返回 (↑/↓ 滚动查看详情)[-]",
+		qrBlock, m.infoText, wrappedLink)
+	m.stackedView.SetText(text)
+}
+
+func (m *qrModal) Draw(screen tcell.Screen) {
+	sx, sy, availW, availH := m.GetRect()
+	if availW <= 0 || availH <= 0 {
+		return
+	}
+
+	// Switch to side-by-side layout when terminal is wide enough for QR + details.
+	minSideBySideW := m.qrCols + 42
+	m.sideBySide = m.qrCols > 0 && availW >= minSideBySideW
+
+	var modalW, modalH int
+	if m.sideBySide {
+		desiredW := m.qrCols + 54
+		if desiredW < 104 {
+			desiredW = 104
+		}
+		modalW = desiredW
+		if modalW > availW {
+			modalW = availW
+		}
+
+		desiredH := m.qrLines + 4
+		if desiredH < 24 {
+			desiredH = 24
+		}
+		modalH = desiredH
+		if modalH > availH {
+			modalH = availH
+		}
+	} else {
+		desiredW := m.qrCols + 6
+		if desiredW < 76 {
+			desiredW = 76
+		}
+		modalW = desiredW
+		if modalW > availW {
+			modalW = availW
+		}
+
+		desiredH := m.qrLines + 17
+		if desiredH < 24 {
+			desiredH = 24
+		}
+		modalH = desiredH
+		if modalH > availH {
+			modalH = availH
+		}
+	}
+
+	modalX := sx + (availW-modalW)/2
+	modalY := sy + (availH-modalH)/2
+
+	m.frame.SetRect(modalX, modalY, modalW, modalH)
+	ix, iy, iw, ih := m.frame.GetInnerRect()
+
+	m.qrOverflows = m.qrLines > 0 && ih < m.qrLines
+	if m.qrOverflows {
+		m.frame.SetTitle(fmt.Sprintf("%s[red](窗口偏矮 %d/%d行，请拉高终端或调小字号)[-] ", m.baseTitle, ih, m.qrLines))
+	} else {
+		m.frame.SetTitle(m.baseTitle)
+	}
+
+	m.frame.Draw(screen)
+
+	if iw <= 0 || ih <= 0 {
+		return
+	}
+
+	if m.sideBySide {
+		qrH := m.qrLines
+		qrY := iy
+		if ih > m.qrLines {
+			qrY = iy + (ih-m.qrLines)/2
+		} else {
+			qrH = ih
+		}
+		m.qrView.SetRect(ix+1, qrY, m.qrCols, qrH)
+		m.qrView.Draw(screen)
+
+		rightX := ix + m.qrCols + 3
+		rightW := iw - (m.qrCols + 3)
+		if rightW > 0 {
+			m.infoView.SetRect(rightX, iy, rightW, ih)
+			m.infoView.Draw(screen)
+		}
+	} else {
+		m.updateStackedText(iw)
+		m.stackedView.SetRect(ix, iy, iw, ih)
+		m.stackedView.Draw(screen)
+	}
+}
+
+func (m *qrModal) InputHandler() func(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
+	return m.WrapInputHandler(func(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
+		if event.Key() == tcell.KeyEscape || event.Key() == tcell.KeyEnter || event.Rune() == 'q' || event.Rune() == 'Q' {
+			if m.onClose != nil {
+				m.onClose()
+			}
+			return
+		}
+
+		var target tview.Primitive
+		if m.sideBySide {
+			if m.qrOverflows {
+				target = m.qrView
+			} else {
+				target = m.infoView
+			}
+		} else {
+			target = m.stackedView
+		}
+
+		if target != nil {
+			if h := target.InputHandler(); h != nil {
+				h(event, setFocus)
+			}
+		}
+	})
+}
+
+func (m *qrModal) MouseHandler() func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
+	return m.WrapMouseHandler(func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
+		if !m.InRect(event.Position()) {
+			return false, nil
+		}
+		keepFocus := func(tview.Primitive) {
+			setFocus(m)
+		}
+		if m.sideBySide {
+			if m.qrView.InRect(event.Position()) {
+				if h := m.qrView.MouseHandler(); h != nil {
+					if c, capPrim := h(action, event, keepFocus); c {
+						return true, capPrim
+					}
+				}
+			}
+			if m.infoView.InRect(event.Position()) {
+				if h := m.infoView.MouseHandler(); h != nil {
+					if c, capPrim := h(action, event, keepFocus); c {
+						return true, capPrim
+					}
+				}
+			}
+		} else if m.stackedView.InRect(event.Position()) {
+			if h := m.stackedView.MouseHandler(); h != nil {
+				if c, capPrim := h(action, event, keepFocus); c {
+					return true, capPrim
+				}
+			}
+		}
+		return true, nil
+	})
+}
+
 // ShowQRCodeModal displays the VLESS link, node details, and ASCII QR code.
 func ShowQRCodeModal(pages *tview.Pages, backend core.Backend, user *config.User) {
 	link := backend.GenerateVlessLink(user)
@@ -368,34 +639,18 @@ func ShowQRCodeModal(pages *tview.Pages, backend core.Backend, user *config.User
 		sid = cfg.Server.ShortIds[0]
 	}
 
-	textView := tview.NewTextView().
-		SetDynamicColors(true).
-		SetScrollable(true).
-		SetWrap(true)
-
-	textView.SetBorder(true).
-		SetTitle(fmt.Sprintf(" 📱 VLESS Reality 节点信息: [%s] ", user.Email)).
-		SetTitleAlign(tview.AlignCenter).
-		SetBorderColor(tcell.ColorDarkCyan)
-
-	text := fmt.Sprintf(`[yellow]手机客户端直接扫码导入 (V2rayN / Shadowrocket / Sing-box / Streisand / Clash):[-]
-
-%s
+	infoText := fmt.Sprintf(`[yellow]手机客户端扫码导入[-]
+[gray](V2rayN / Shadowrocket / Sing-box / Streisand / Clash)[-]
 
 [green]节点详细参数:[-]
 • [gray]协议:[-] VLESS (TCP + Reality)
 • [gray]流控:[-] %s
 • [gray]用户 UUID:[-] [yellow]%s[-]
 • [gray]地址端口:[-] %s:%d
-• [gray]Reality 目标:[-] %s (SNI: %s)
+• [gray]Reality 目标:[-] %s
+• [gray]伪装域名 (SNI):[-] %s
 • [gray]ShortID:[-] %s
-• [gray]公钥 (PBK):[-] %s
-
-[green]标准分享导入链接:[-]
-[white]%s[-]
-
-[gray]按 [Esc] 或 [Enter] 返回[-]`,
-		qrAscii,
+• [gray]公钥 (PBK):[-] %s`,
 		user.Flow,
 		user.ID,
 		cfg.Server.PublicHost,
@@ -403,20 +658,14 @@ func ShowQRCodeModal(pages *tview.Pages, backend core.Backend, user *config.User
 		cfg.Server.Dest,
 		sni,
 		sid,
-		cfg.Server.PublicKey,
-		link)
+		cfg.Server.PublicKey)
 
-	textView.SetText(text)
-
-	textView.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() == tcell.KeyEscape || event.Key() == tcell.KeyEnter {
-			pages.RemovePage("modal")
-			return nil
-		}
-		return event
+	title := fmt.Sprintf(" 📱 VLESS Reality 节点信息: [%s] ", user.Email)
+	modal := newQRModal(title, qrAscii, infoText, link, func() {
+		pages.RemovePage("modal")
 	})
 
-	pages.AddPage("modal", centerModal(textView, 80, 32), true, true)
+	pages.AddPage("modal", modal, true, true)
 }
 
 // ShowAlertModal displays an informative dialog with an OK button.

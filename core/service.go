@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/skip2/go-qrcode"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/stats"
 	_ "github.com/xtls/xray-core/main/distro/all"
@@ -646,11 +645,7 @@ func (m *Manager) GenerateVlessLink(u *config.User) string {
 	)
 }
 
-// GenerateQRCodeAscii generates an inverted or regular small ASCII QR code for terminal display.
+// GenerateQRCodeAscii generates a compact half-block ASCII QR code for terminal display.
 func (m *Manager) GenerateQRCodeAscii(link string) (string, error) {
-	qr, err := qrcode.New(link, qrcode.Medium)
-	if err != nil {
-		return "", err
-	}
-	return qr.ToSmallString(false), nil
+	return RenderQRCodeAscii(link)
 }

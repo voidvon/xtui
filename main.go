@@ -17,7 +17,7 @@ import (
 	"xtui/ui"
 )
 
-const AppVersion = "1.0.0"
+const AppVersion = "1.0.1"
 
 func getDefaultSockPath() string {
 	return filepath.Join(os.TempDir(), "xtui.sock")
